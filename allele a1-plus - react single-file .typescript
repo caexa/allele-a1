@@ -1,0 +1,145 @@
+import React, { useState, useMemo } from "react";
+/*
+AlleleA1-Plus
+Single-file React component (Tailwind CSS assumed)
+Default export a component that renders the simulator UI and plots.
+Uses recharts for plotting.
+
+How it works (brief):
+- Deterministic recursion uses genotype fitnesses (w11, w12, w22)
+- Finite-population replicates use Wright-Fisher sampling (binomial on 2N alleles)
+*/
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+} from "recharts";
+
+export default function AlleleA1Plus() {
+  const [startP, setStartP] = useState(0.99);
+  const [w11, setW11] = useState(1.0);
+  const [w12, setW12] = useState(0.95);
+  const [w22, setW22] = useState(0.9);
+  const [generations, setGenerations] = useState(100);
+  const [replicates, setReplicates] = useState(0);
+  const [popSize, setPopSize] = useState(100);
+  const [showDeterministic, setShowDeterministic] = useState(true);
+  const [data, setData] = useState(null);
+  const [colors, setColors] = useState(["#0088FE", "#00C49F", "#FFBB28", "#FF8042", "#AA336A", "#6A9FB5"]);
+
+  // deterministic step: from p to next p after selection
+  function detNext(p, w11, w12, w22) {
+    const p2 = p * p;
+    const pq2 = 2 * p * (1 - p);
+    const q2 = (1 - p) * (1 - p);
+    const wbar = p2 * w11 + pq2 * w12 + q2 * w22;
+    if (wbar === 0) return p; // avoid div by zero
+    const pPrime = (p2 * w11 + p * (1 - p) * w12) / wbar;
+    return Math.max(0, Math.min(1, pPrime));
+  }
+
+  // Wright-Fisher sampling: given p', sample number of A1 alleles out of 2N
+  function sampleWF(pPrime, N) {
+    const trials = 2 * N;
+    // binomial sampling using simple loop (ok for moderate N)
+    let count = 0;
+    for (let i = 0; i < trials; i++) {
+      if (Math.random() < pPrime) count++;
+    }
+    return count / trials;
+  }
+
+  function runSimulation(options = {}) {
+    const sP = Number(options.startP ?? startP);
+    const g = Number(options.generations ?? generations);
+    const reps = Number(options.replicates ?? replicates);
+    const N = Number(options.popSize ?? popSize);
+    const wA = Number(options.w11 ?? w11);
+    const wH = Number(options.w12 ?? w12);
+    const wB = Number(options.w22 ?? w22);
+
+    // deterministic trajectory
+    const det = [];
+    let p = sP;
+    for (let t = 0; t <= g; t++) {
+      det.push({ generation: t, p });
+      p = detNext(p, wA, wH, wB);
+    }
+
+    // replicates
+    const repLines = [];
+    for (let r = 0; r < reps; r++) {
+      const arr = [];
+      let pR = sP;
+      arr.push({ generation: 0, p: pR });
+      for (let t = 1; t <= g; t++) {
+        // selection -> expected allele freq
+        const pAfterSel = detNext(pR, wA, wH, wB);
+        // sampling
+        pR = sampleWF(pAfterSel, N);
+        arr.push({ generation: t, p: pR });
+      }
+      repLines.push(arr);
+    }
+
+    // Combine into plotting-friendly data points: one object per generation with deterministic + replicate keys
+    const plot = [];
+    for (let t = 0; t <= g; t++) {
+      const point = { generation: t, deterministic: det[t].p };
+      repLines.forEach((arr, i) => (point[`rep${i}`] = arr[t].p));
+      plot.push(point);
+    }
+
+    setData({ plot, det, repLines });
+  }
+
+  function downloadCSV() {
+    if (!data) return;
+    const headers = ["generation", "deterministic"];
+    const reps = data.repLines.length;
+    for (let i = 0; i < reps; i++) headers.push(`rep${i}`);
+    const rows = data.plot.map((pt) => {
+      return [pt.generation, pt.deterministic, ...Array.from({ length: reps }, (_, i) => pt[`rep${i}`])].join(",");
+    });
+    const csv = [headers.join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "allele_simulation.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const examplePreset = () => {
+    setStartP(0.99);
+    setW11(1.0);
+    setW12(0.95);
+    setW22(0.9);
+    setGenerations(100);
+    setReplicates(0);
+    setPopSize(100);
+  };
+
+  return (
+    <div className="p-6 max-w-6xl mx-auto">
+      <header className="mb-6">
+        <h1 className="text-3xl font-bold">AlleleA1‑Plus — Interactive Evolution Simulator</h1>
+        <p className="text-sm text-gray-600 mt-1">Improved, single-file version for GitHub Pages. Change selection, population size & run replicates.</p>
+      </header>
+
+      <main className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <section className="col-span-1 md:col-span-1 p-4 bg-white rounded-lg shadow-sm">
+          <h2 className="font-semibold mb-2">Parameters</h2>
+          <label className="block text-xs text-gray-700">Starting frequency of A1 (0‑1)</label>
+          <input type="number" step="0.01" min="0" max="1" value={startP} onChange={(e) => setStartP(parseFloat(e.target.value))} className="w-full rounded border px-2 py-1 mb-2" />
+
+          <label className="block text-xs text-gray-700">Generations</label>
+          <input type="number" value={generations} onChange={(e) => setGenerations(parseInt(e.target.value))} className="w-full rounded border px-2 py-1 mb-2" />
+
+          <label className="block text-xs text-gray
